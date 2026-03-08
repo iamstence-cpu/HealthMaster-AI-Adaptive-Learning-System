@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>题库加密工具</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+        }
+        .container {
+            background: #f5f5f5;
+            padding: 30px;
+            border-radius: 8px;
+        }
+        h1 {
+            color: #333;
+        }
+        .section {
+            margin: 20px 0;
+        }
+        label {
+            display: block;
+            margin: 10px 0 5px;
+            font-weight: bold;
+        }
+        input[type="password"], input[type="file"] {
+            width: 100%;
+            padding: 10px;
+            margin: 5px 0;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+        button {
+            background: #4CAF50;
+            color: white;
+            padding: 12px 24px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 10px 5px 10px 0;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        #output {
+            margin-top: 20px;
+            padding: 15px;
+            background: #e8f5e9;
+            border-radius: 4px;
+            display: none;
+        }
+        .download-btn {
+            background: #2196F3;
+        }
+        .download-btn:hover {
+            background: #0b7dda;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔐 题库加密工具</h1>
+        
+        <div class="section">
+            <label for="password">加密密码：</label>
+            <input type="password" id="password" placeholder="请输入加密密码">
+        </div>
+        
+        <div class="section">
+            <label for="fileInput">选择题库文件（JSON格式）：</label>
+            <input type="file" id="fileInput" accept=".json">
+        </div>
+        
+        <div class="section">
+            <button onclick="encryptFile()">🔒 加密文件</button>
+            <button onclick="decryptFile()">🔓 解密文件</button>
+        </div>
+        
+        <div id="output"></div>
+    </div>
+
+    <script>
+        async function generateKey(password, salt) {
+            const encoder = new TextEncoder();
+            const keyMaterial = await crypto.subtle.importKey(
+                'raw',
+                encoder.encode(password),
+                { name: 'PBKDF2' },
+                false,
+                ['deriveBits', 'deriveKey']
+            );
+            
+            const key = await crypto.subtle.deriveKey(
+                {
+                    name: 'PBKDF2',
+                    salt: salt,
+                    iterations: 100000,
+                    hash: 'SHA-256'
+                },
+                keyMaterial,
+                { name: 'AES-GCM', length: 256 },
+                true,
+                ['encrypt', 'decrypt']
+            );
+            
+            return key;
+        }
+
+        async function encryptData(data, password) {
+            const encoder = new TextEncoder();
+            const salt = crypto.getRandomValues(new Uint8Array(16));
+            const iv = crypto.getRandomValues(new Uint8Array(12));
+            
+            const key = await generateKey(password, salt);
+            const encrypted = await crypto.subtle.encrypt(
+                { name: 'AES-GCM', iv: iv },
+                key,
+                encoder.encode(data)
+            );
+            
+            return {
+                salt: btoa(String.fromCharCode(...new Uint8Array(salt))),
+                iv: btoa(String.fromCharCode(...new Uint8Array(iv))),
+                data: btoa(String.fromCharCode(...new Uint8Array(encrypted)))
+            };
+        }
+
+        async function decryptData(encryptedObj, password) {
+            const decoder = new TextDecoder();
+            const salt = new Uint8Array(atob(encryptedObj.salt).split('').map(c => c.charCodeAt(0)));
+            const iv = new Uint8Array(atob(encryptedObj.iv).split('').map(c => c.charCodeAt(0)));
+            const data = new Uint8Array(atob(encryptedObj.data).split('').map(c => c.charCodeAt(0)));
+            
+            const key = await generateKey(password, salt);
+            const decrypted = await crypto.subtle.decrypt(
+                { name: 'AES-GCM', iv: iv },
+                key,
+                data
+            );
+            
+            return decoder.decode(decrypted);
+        }
+
+        function downloadFile(data, filename) {
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        async function encryptFile() {
+            const password = document.getElementById('password').value;
+            const fileInput = document.getElementById('fileInput');
+            
+            if (!password) {
+                alert('请输入加密密码！');
+                return;
+            }
+            
+            if (!fileInput.files[0]) {
+                alert('请选择要加密的文件！');
+                return;
+            }
+            
+            const file = fileInput.files[0];
+            const reader = new FileReader();
+            
+            reader.onload = async function(e) {
+                try {
+                    const encrypted = await encryptData(e.target.result, password);
+                    
+                    const outputDiv = document.getElementById('output');
+                    outputDiv.style.display = 'block';
+                    outputDiv.innerHTML = `
+                        <h3>✅ 加密成功！</h3>
+                        <p>原文件: ${file.name}</p>
+                        <button class="download-btn" onclick='downloadFile(${JSON.stringify(encrypted)}, "encrypted_${file.name}")'>
+                            📥 下载加密文件
+                        </button>
+                    `;
+                } catch (error) {
+                    alert('加密失败：' + error.message);
+                }
+            };
+            
+            reader.readAsText(file);
+        }
+
+        async function decryptFile() {
+            const password = document.getElementById('password').value;
+            const fileInput = document.getElementById('fileInput');
+            
+            if (!password) {
+                alert('请输入解密密码！');
+                return;
+            }
+            
+            if (!fileInput.files[0]) {
+                alert('请选择要解密的文件！');
+                return;
+            }
+            
+            const file = fileInput.files[0];
+            const reader = new FileReader();
+            
+            reader.onload = async function(e) {
+                try {
+                    const encryptedObj = JSON.parse(e.target.result);
+                    const decrypted = await decryptData(encryptedObj, password);
+                    
+                    const outputDiv = document.getElementById('output');
+                    outputDiv.style.display = 'block';
+                    outputDiv.innerHTML = `
+                        <h3>✅ 解密成功！</h3>
+                        <p>原文件: ${file.name}</p>
+                        <button class="download-btn" onclick='downloadFile(JSON.parse(\`${decrypted.replace(/`/g, '\\`')}\`), "decrypted_${file.name}")'>
+                            📥 下载解密文件
+                        </button>
+                    `;
+                } catch (error) {
+                    alert('解密失败，请检查密码是否正确：' + error.message);
+                }
+            };
+            
+            reader.readAsText(file);
+        }
+    </script>
+</body>
+</html>
